@@ -2,6 +2,7 @@ import os
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from PIL import Image
 from ..database import get_db
@@ -10,6 +11,11 @@ from .. import models, schemas
 router = APIRouter(prefix="/api/records", tags=["records"])
 UPLOAD_DIR = "app/static/uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+class ReorderRequest(BaseModel):
+    record_ids: List[int]
+
 
 def save_and_resize_image(upload_file: UploadFile) -> str:
     ext = "jpg"
@@ -22,6 +28,7 @@ def save_and_resize_image(upload_file: UploadFile) -> str:
     image.save(filepath, "JPEG", quality=80, optimize=True)
     return f"/static/uploads/{filename}"
 
+
 @router.post("/{invite_code}", response_model=schemas.RecordResponse)
 def create_record(
     invite_code: str,
@@ -29,6 +36,7 @@ def create_record(
     place_name: str = Form(...),
     amount: float = Form(0.0),
     memo: Optional[str] = Form(None),
+    category: str = Form("기타"),
     lat: Optional[float] = Form(None),
     lng: Optional[float] = Form(None),
     photo: Optional[UploadFile] = File(None),
@@ -42,7 +50,7 @@ def create_record(
 
     member = db.query(models.Member).filter(
         models.Member.id == member_id,
-        models.Member.trip_id == trip.id
+        models.Member.trip_id == trip.id,
     ).first()
     if not member:
         raise HTTPException(status_code=404, detail="해당 방의 참여자가 아닙니다.")
@@ -57,6 +65,7 @@ def create_record(
         place_name=place_name,
         amount=amount,
         memo=memo,
+        category=category,
         lat=lat,
         lng=lng,
         photo_url=photo_url,
@@ -65,6 +74,7 @@ def create_record(
     db.commit()
     db.refresh(record)
     return record
+
 
 @router.get("/{invite_code}", response_model=List[schemas.RecordResponse])
 def list_records(invite_code: str, db: Session = Depends(get_db)):
@@ -77,6 +87,87 @@ def list_records(invite_code: str, db: Session = Depends(get_db)):
     return (
         db.query(models.Record)
         .filter(models.Record.trip_id == trip.id)
-        .order_by(models.Record.visited_at.desc())
+        .order_by(models.Record.sort_order.asc(), models.Record.visited_at.asc())
         .all()
     )
+
+
+@router.patch("/{invite_code}/reorder")
+def reorder_records(invite_code: str, req: ReorderRequest, db: Session = Depends(get_db)):
+    trip = db.query(models.Trip).filter(
+        models.Trip.invite_code == invite_code.upper()
+    ).first()
+    if not trip:
+        raise HTTPException(status_code=404, detail="여행 방을 찾을 수 없습니다.")
+
+    for idx, rec_id in enumerate(req.record_ids):
+        rec = db.query(models.Record).filter(
+            models.Record.id == rec_id,
+            models.Record.trip_id == trip.id,
+        ).first()
+        if rec:
+            rec.sort_order = idx
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/{invite_code}/{record_id}")
+def update_record(
+    invite_code: str,
+    record_id: int,
+    place_name: str = Form(...),
+    amount: float = Form(0.0),
+    memo: Optional[str] = Form(""),
+    category: str = Form("기타"),
+    lat: Optional[float] = Form(None),
+    lng: Optional[float] = Form(None),
+    photo: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+):
+    trip = db.query(models.Trip).filter(
+        models.Trip.invite_code == invite_code.upper()
+    ).first()
+    if not trip:
+        raise HTTPException(status_code=404, detail="여행 방을 찾을 수 없습니다.")
+
+    rec = db.query(models.Record).filter(
+        models.Record.id == record_id,
+        models.Record.trip_id == trip.id,
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="기록을 찾을 수 없습니다.")
+
+    rec.place_name = place_name
+    rec.amount = amount
+    rec.memo = memo
+    rec.category = category
+    if lat is not None:
+        rec.lat = lat
+    if lng is not None:
+        rec.lng = lng
+    if photo and photo.filename:
+        rec.photo_url = save_and_resize_image(photo)
+
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+@router.delete("/{invite_code}/{record_id}")
+def delete_record(invite_code: str, record_id: int, db: Session = Depends(get_db)):
+    trip = db.query(models.Trip).filter(
+        models.Trip.invite_code == invite_code.upper()
+    ).first()
+    if not trip:
+        raise HTTPException(status_code=404, detail="여행 방을 찾을 수 없습니다.")
+
+    rec = db.query(models.Record).filter(
+        models.Record.id == record_id,
+        models.Record.trip_id == trip.id,
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="기록을 찾을 수 없습니다.")
+
+    db.delete(rec)
+    db.commit()
+    return {"ok": True}
