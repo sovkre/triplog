@@ -28,7 +28,7 @@ class Member(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     trip_id: Mapped[int] = mapped_column(ForeignKey("trips.id"), nullable=False)
     nickname: Mapped[str] = mapped_column(String, nullable=False)
-    joined_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     trip: Mapped["Trip"] = relationship("Trip", back_populates="members")
     records: Mapped[List["Record"]] = relationship("Record", back_populates="member")
