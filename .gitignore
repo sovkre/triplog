@@ -1,0 +1,7 @@
+venv/
+__pycache__/
+*.pyc
+triplog.db
+.DS_Store
+app/static/uploads/*
+!app/static/uploads/.gitkeep

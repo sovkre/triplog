@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>TripLog</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Pretendard 웹폰트 -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <!-- Leaflet 무료 지도 -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, sans-serif; -webkit-tap-highlight-color: transparent; }
+
+    /* Apple Liquid Glass를 돋보이게 하는 은은한 오로라 배경 */
+    body {
+      background:
+        radial-gradient(circle at 12% 12%, rgba(59, 130, 246, 0.24), transparent 45%),
+        radial-gradient(circle at 88% 22%, rgba(168, 85, 247, 0.18), transparent 45%),
+        radial-gradient(circle at 50% 85%, rgba(14, 165, 233, 0.20), transparent 50%),
+        #eef2f6;
+      background-attachment: fixed;
+      color: #191f28;
+    }
+
+    /* 핵심: Apple Liquid Glass 스타일 */
+    .liquid-glass {
+      background: rgba(255, 255, 255, 0.48);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      box-shadow:
+        0 8px 32px rgba(31, 38, 135, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.25);
+    }
+
+    /* 하단 플로팅 탭 바 & 버튼용 유리 */
+    .liquid-pill {
+      background: rgba(255, 255, 255, 0.62);
+      backdrop-filter: blur(28px) saturate(200%);
+      -webkit-backdrop-filter: blur(28px) saturate(200%);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      box-shadow:
+        0 12px 36px rgba(15, 23, 42, 0.14),
+        inset 0 1.5px 1px rgba(255, 255, 255, 0.95);
+    }
+
+    #map { height: calc(100vh - 220px); min-height: 400px; border-radius: 1.5rem; z-index: 1; }
+    #modal-map { height: 155px; border-radius: 1rem; z-index: 1; }
+
+    .sheet-enter { animation: slideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.7; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="max-w-md mx-auto min-h-screen relative shadow-2xl">
+
+  <!-- 1. 로비 화면 -->
+  <div id="lobby-view" class="min-h-screen flex flex-col justify-between p-6">
+    <div class="pt-8 space-y-6">
+      <div>
+        <div class="inline-flex items-center gap-1.5 liquid-glass text-blue-700 px-3 py-1 rounded-full text-xs font-semibold mb-3">
+          <span>✈️</span> Travel Utility
+        </div>
+        <h1 class="text-3xl font-extrabold tracking-tight text-slate-900 leading-tight">
+          여행 기록과 정산을<br />가장 가볍게, TripLog
+        </h1>
+        <p class="text-sm text-slate-600 mt-2">
+          설치 없이 링크와 초대 코드 하나로<br />친구와 사진·지도·더치페이를 실시간 공유하세요.
+        </p>
+      </div>
+
+      <!-- 세그먼트 토글 -->
+      <div class="liquid-glass p-1.5 rounded-2xl flex">
+        <button id="lobby-tab-create" onclick="switchLobbyTab('create')" class="flex-1 py-2.5 text-sm font-bold rounded-xl bg-white/90 text-slate-900 shadow-sm transition">
+          새 여행 만들기
+        </button>
+        <button id="lobby-tab-join" onclick="switchLobbyTab('join')" class="flex-1 py-2.5 text-sm font-semibold rounded-xl text-slate-500 transition">
+          초대 코드로 입장
+        </button>
+      </div>
+
+      <!-- 만들기 폼 -->
+      <div id="form-create" class="liquid-glass rounded-3xl p-5 space-y-3.5">
+        <div>
+          <label class="text-xs font-semibold text-slate-600 ml-1">여행 이름</label>
+          <input id="create-title" type="text" placeholder="예: 2027 도쿄 겨울 여행" class="mt-1 w-full bg-white/75 border border-white/80 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="flex gap-2.5">
+          <div class="w-28">
+            <label class="text-xs font-semibold text-slate-600 ml-1">통화</label>
+            <select id="create-currency" class="mt-1 w-full bg-white/75 border border-white/80 rounded-2xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="JPY">JPY (¥)</option>
+              <option value="KRW">KRW (₩)</option>
+              <option value="USD">USD ($)</option>
+            </select>
+          </div>
+          <div class="flex-1">
+            <label class="text-xs font-semibold text-slate-600 ml-1">내 닉네임</label>
+            <input id="create-nickname" type="text" placeholder="예: John" class="mt-1 w-full bg-white/75 border border-white/80 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+        <button onclick="createTrip()" class="mt-2 w-full bg-slate-900/90 hover:bg-slate-900 active:scale-[0.99] text-white font-bold py-3.5 rounded-2xl text-sm transition shadow-md">
+          여행 방 시작하기
+        </button>
+      </div>
+
+      <!-- 참여 폼 -->
+      <div id="form-join" class="hidden liquid-glass rounded-3xl p-5 space-y-3.5">
+        <div>
+          <label class="text-xs font-semibold text-slate-600 ml-1">초대 코드 (6자리)</label>
+          <input id="join-code" type="text" maxlength="6" placeholder="예: A1B2C3" class="mt-1 w-full bg-white/75 border border-white/80 rounded-2xl px-4 py-3 text-sm font-mono tracking-widest uppercase focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600 ml-1">내 닉네임</label>
+          <input id="join-nickname" type="text" placeholder="방에서 쓸 이름" class="mt-1 w-full bg-white/75 border border-white/80 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <button onclick="joinTrip()" class="mt-2 w-full bg-blue-600/90 hover:bg-blue-600 active:scale-[0.99] text-white font-bold py-3.5 rounded-2xl text-sm transition shadow-md">
+          방에 합류하기
+        </button>
+      </div>
+    </div>
+
+    <p class="text-center text-[11px] text-slate-500 pb-2">Made for real travelers · TripLog</p>
+  </div>
+
+  <!-- 2. 여행 방 메인 앱 화면 -->
+  <div id="trip-view" class="hidden min-h-screen pb-28">
+
+    <!-- 상단 고정 헤더 -->
+    <header class="sticky top-0 z-30 liquid-glass rounded-b-3xl px-5 py-3.5 flex justify-between items-center">
+      <div class="min-w-0">
+        <h1 id="trip-title" class="text-lg font-extrabold text-slate-900 truncate">여행 이름</h1>
+        <div class="flex items-center gap-2 mt-0.5">
+          <button onclick="copyCode()" class="inline-flex items-center gap-1 bg-white/60 hover:bg-white/90 text-slate-700 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold transition border border-white/80">
+            <span id="trip-code">------</span>
+            <span class="font-sans font-normal text-slate-500">복사</span>
+          </button>
+          <span class="text-[11px] text-slate-500">· <span id="my-nickname" class="font-semibold text-slate-700"></span></span>
+        </div>
+      </div>
+      <button onclick="leaveTrip()" class="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-xl bg-white/60 border border-white/80 transition">
+        나가기
+      </button>
+    </header>
+
+    <!-- 탭 1: 타임라인 -->
+    <main id="tab-timeline" class="p-4 space-y-4">
+      <div onclick="switchTab('settle')" class="cursor-pointer bg-slate-900/90 backdrop-blur-xl text-white rounded-3xl p-5 shadow-lg border border-white/20 flex justify-between items-center active:scale-[0.99] transition">
+        <div>
+          <p class="text-xs text-slate-300 font-medium">현재 총 지출</p>
+          <p id="mini-total" class="text-2xl font-extrabold tracking-tight mt-0.5">0 JPY</p>
+        </div>
+        <div class="text-right">
+          <span class="inline-block bg-white/15 px-2.5 py-1 rounded-full text-[11px] font-semibold">1인당 <span id="mini-per">0</span></span>
+          <p class="text-[11px] text-slate-300 mt-1.5">정산 자세히 보기 →</p>
+        </div>
+      </div>
+      <div id="record-list" class="space-y-3.5"></div>
+    </main>
+
+    <!-- 탭 2: 지도 -->
+    <main id="tab-map" class="hidden p-4 space-y-3">
+      <div class="liquid-glass rounded-3xl p-2">
+        <div id="map"></div>
+      </div>
+      <p class="text-center text-xs text-slate-500">핀을 누르면 장소와 지출 금액을 볼 수 있어요.</p>
+    </main>
+
+    <!-- 탭 3: 정산 -->
+    <main id="tab-settle" class="hidden p-4 space-y-4">
+      <div class="bg-blue-600/90 backdrop-blur-xl text-white rounded-3xl p-6 shadow-lg border border-white/25 space-y-4">
+        <div class="flex justify-between items-start">
+          <div>
+            <p class="text-xs text-blue-100 font-medium">총 여행 지출</p>
+            <h2 id="settle-total" class="text-3xl font-extrabold tracking-tight mt-0.5">0</h2>
+          </div>
+          <div class="bg-white/20 px-3 py-1.5 rounded-2xl text-right">
+            <p class="text-[10px] text-blue-100">1인당 부담</p>
+            <p id="settle-per" class="text-sm font-bold">0</p>
+          </div>
+        </div>
+      </div>
+
+      <section class="liquid-glass rounded-3xl p-5 space-y-3">
+        <h3 class="text-sm font-bold text-slate-900">💸 이렇게 보내면 끝!</h3>
+        <div id="settle-transfers" class="space-y-2.5"></div>
+      </section>
+
+      <section class="liquid-glass rounded-3xl p-5 space-y-3">
+        <h3 class="text-sm font-bold text-slate-900">👥 멤버별 지출 현황</h3>
+        <div id="settle-members" class="space-y-2.5"></div>
+      </section>
+    </main>
+
+    <!-- 플로팅 기록 추가 버튼 (FAB) -->
+    <button onclick="openAddModal()" class="fixed bottom-24 right-5 z-30 bg-slate-900/90 hover:bg-blue-600 backdrop-blur-xl border border-white/25 active:scale-95 text-white font-bold px-5 py-3.5 rounded-full shadow-xl flex items-center gap-1.5 text-sm transition">
+      <span class="text-lg leading-none">+</span> 기록
+    </button>
+
+    <!-- 하단 플로팅 Liquid Glass 탭 바 -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[calc(28rem-2rem)] z-30">
+      <nav class="liquid-pill rounded-full px-4 py-2 flex justify-around items-center">
+        <button onclick="switchTab('timeline')" id="nav-timeline" class="flex flex-col items-center gap-0.5 text-slate-900 font-bold text-[11px] px-5 py-1.5 rounded-full bg-white/70 shadow-sm transition">
+          <span class="text-base">📸</span>
+          <span>타임라인</span>
+        </button>
+        <button onclick="switchTab('map')" id="nav-map" class="flex flex-col items-center gap-0.5 text-slate-500 font-medium text-[11px] px-5 py-1.5 rounded-full transition">
+          <span class="text-base">🗺️</span>
+          <span>지도</span>
+        </button>
+        <button onclick="switchTab('settle')" id="nav-settle" class="flex flex-col items-center gap-0.5 text-slate-500 font-medium text-[11px] px-5 py-1.5 rounded-full transition">
+          <span class="text-base">💰</span>
+          <span>정산</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- 3. 기록 추가 바텀 시트 모달 -->
+  <div id="add-modal" class="hidden fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-end justify-center">
+    <div class="w-full max-w-md bg-white/90 backdrop-blur-2xl border-t border-white rounded-t-3xl p-5 space-y-4 sheet-enter max-h-[92vh] overflow-y-auto no-scrollbar shadow-2xl">
+      <div class="flex justify-between items-center">
+        <h3 class="text-lg font-extrabold text-slate-900">새 기록 남기기</h3>
+        <button onclick="closeAddModal()" class="w-8 h-8 rounded-full bg-slate-200/80 text-slate-600 flex items-center justify-center font-bold">✕</button>
+      </div>
+
+      <!-- 사진 업로드 미리보기 -->
+      <label class="block cursor-pointer">
+        <div id="photo-preview-box" class="w-full h-32 rounded-2xl border-2 border-dashed border-slate-300/80 bg-white/60 flex flex-col items-center justify-center text-slate-500 hover:bg-white/90 transition overflow-hidden">
+          <span class="text-2xl mb-1">📷</span>
+          <span class="text-xs font-medium">사진 추가하기 (선택)</span>
+        </div>
+        <input id="rec-photo" type="file" accept="image/*" class="hidden" onchange="previewPhoto(event)" />
+      </label>
+
+      <!-- 장소 검색 + 연관검색어 자동완성 드롭다운 + 미니 지도 -->
+      <div class="space-y-2 relative">
+        <div class="flex gap-2">
+          <input
+            id="rec-place"
+            type="text"
+            autocomplete="off"
+            oninput="handlePlaceInput(event)"
+            placeholder="장소명 검색 (예: 시부야, 오모테산도)"
+            class="flex-1 bg-white/80 border border-slate-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button onclick="searchPlaceNow()" class="bg-slate-900 text-white px-4 py-3 rounded-2xl text-xs font-bold whitespace-nowrap">검색</button>
+        </div>
+
+        <!-- 연관 장소 자동완성 결과 목록 -->
+        <ul id="place-suggestions" class="hidden absolute left-0 right-0 top-[52px] z-[1000] bg-white/95 backdrop-blur-xl border border-slate-200 rounded-2xl shadow-xl overflow-hidden divide-y divide-slate-100 max-h-52 overflow-y-auto"></ul>
+
+        <div class="flex justify-between items-center px-1">
+          <p id="location-status" class="text-[11px] text-slate-500">장소를 검색해 목록에서 고르거나 지도를 콕 눌러주세요.</p>
+          <button onclick="fillGPS()" class="text-[11px] text-blue-600 font-bold whitespace-nowrap">📍 내 위치</button>
+        </div>
+
+        <div id="modal-map" class="border border-slate-200"></div>
+        <input id="rec-lat" type="hidden" />
+        <input id="rec-lng" type="hidden" />
+      </div>
+
+      <!-- 금액 & 메모 -->
+      <div class="flex gap-2.5">
+        <input id="rec-amount" type="number" inputmode="decimal" placeholder="금액 (0 가능)" class="w-2/5 bg-white/80 border border-slate-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        <input id="rec-memo" type="text" placeholder="한 줄 메모" class="flex-1 bg-white/80 border border-slate-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+
+      <button id="btn-save-record" onclick="addRecord()" class="w-full bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold py-3.5 rounded-2xl text-sm transition shadow-md">
+        기록 저장하기
+      </button>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="hidden fixed top-5 left-1/2 -translate-x-1/2 z-[1100] bg-slate-900/90 backdrop-blur-md text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg"></div>
+
+  <script>
+    let currentTrip = null;
+    let currentMember = null;
+    let mainMap = null;
+    let modalMap = null;
+    let mainMarkers = [];
+    let tempMarker = null;
+    let searchTimer = null;
+
+    // 한국어 라벨이 나오는 지도 타일 (기존 OSM_TILE_URL 교체)
+    const OSM_TILE_URL = "https://mt1.google.com/vt/lyrs=m&hl=ko&x={x}&y={y}&z={z}";
+    const OSM_ATTR = "© Google Maps";
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const code = localStorage.getItem("triplog_code");
+      const nick = localStorage.getItem("triplog_nick");
+      if (code && nick) enterTrip(code, nick);
+
+      // 다른 곳 누르면 자동완성 닫기
+      document.addEventListener("click", (e) => {
+        const list = document.getElementById("place-suggestions");
+        const input = document.getElementById("rec-place");
+        if (list && !list.contains(e.target) && e.target !== input) {
+          list.classList.add("hidden");
+        }
+      });
+    });
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.innerText = msg;
+      el.classList.remove("hidden");
+      setTimeout(() => el.classList.add("hidden"), 2200);
+    }
+
+    function switchLobbyTab(tab) {
+      const isCreate = tab === "create";
+      document.getElementById("form-create").classList.toggle("hidden", !isCreate);
+      document.getElementById("form-join").classList.toggle("hidden", isCreate);
+      document.getElementById("lobby-tab-create").className = isCreate
+        ? "flex-1 py-2.5 text-sm font-bold rounded-xl bg-white/90 text-slate-900 shadow-sm transition"
+        : "flex-1 py-2.5 text-sm font-semibold rounded-xl text-slate-500 transition";
+      document.getElementById("lobby-tab-join").className = !isCreate
+        ? "flex-1 py-2.5 text-sm font-bold rounded-xl bg-white/90 text-slate-900 shadow-sm transition"
+        : "flex-1 py-2.5 text-sm font-semibold rounded-xl text-slate-500 transition";
+    }
+
+    function switchTab(tab) {
+      ["timeline", "map", "settle"].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
+        const nav = document.getElementById(`nav-${t}`);
+        nav.className = t === tab
+          ? "flex flex-col items-center gap-0.5 text-slate-900 font-bold text-[11px] px-5 py-1.5 rounded-full bg-white/70 shadow-sm transition"
+          : "flex flex-col items-center gap-0.5 text-slate-500 font-medium text-[11px] px-5 py-1.5 rounded-full transition";
+      });
+      if (tab === "map" && mainMap) {
+        setTimeout(() => mainMap.invalidateSize(), 120);
+      }
+    }
+
+    async function createTrip() {
+      const title = document.getElementById("create-title").value.trim();
+      const currency = document.getElementById("create-currency").value;
+      const nickname = document.getElementById("create-nickname").value.trim();
+      if (!title || !nickname) return showToast("여행 이름과 닉네임을 입력해 주세요.");
+      const res = await fetch("/api/trips/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, currency, nickname }),
+      });
+      if (!res.ok) return showToast("방 생성에 실패했습니다.");
+      saveAndEnter(await res.json(), nickname);
+    }
+
+    async function joinTrip() {
+      const invite_code = document.getElementById("join-code").value.trim().toUpperCase();
+      const nickname = document.getElementById("join-nickname").value.trim();
+      if (!invite_code || !nickname) return showToast("초대 코드와 닉네임을 입력해 주세요.");
+      const res = await fetch("/api/trips/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invite_code, nickname }),
+      });
+      if (!res.ok) return showToast("존재하지 않는 초대 코드입니다.");
+      saveAndEnter(await res.json(), nickname);
+    }
+
+    async function enterTrip(code, nick) {
+      const res = await fetch(`/api/trips/${code}`);
+      if (!res.ok) return leaveTrip();
+      saveAndEnter(await res.json(), nick);
+    }
+
+    function saveAndEnter(trip, nickname) {
+      currentTrip = trip;
+      currentMember = trip.members.find(m => m.nickname === nickname) || trip.members[0];
+      localStorage.setItem("triplog_code", trip.invite_code);
+      localStorage.setItem("triplog_nick", currentMember.nickname);
+
+      document.getElementById("lobby-view").classList.add("hidden");
+      document.getElementById("trip-view").classList.remove("hidden");
+      document.getElementById("trip-title").innerText = trip.title;
+      document.getElementById("trip-code").innerText = trip.invite_code;
+      document.getElementById("my-nickname").innerText = currentMember.nickname;
+
+      if (!mainMap) {
+        mainMap = L.map("map", { zoomControl: false }).setView([35.6895, 139.6917], 11);
+        L.tileLayer(OSM_TILE_URL, { maxZoom: 19, attribution: OSM_ATTR }).addTo(mainMap);
+      }
+      loadAllData();
+    }
+
+    function leaveTrip() {
+      localStorage.removeItem("triplog_code");
+      localStorage.removeItem("triplog_nick");
+      location.reload();
+    }
+
+    function copyCode() {
+      navigator.clipboard.writeText(currentTrip.invite_code);
+      showToast(`초대 코드 ${currentTrip.invite_code} 복사 완료!`);
+    }
+
+    function openAddModal() {
+      document.getElementById("add-modal").classList.remove("hidden");
+      setTimeout(() => {
+        if (!modalMap) {
+          modalMap = L.map("modal-map", { zoomControl: false }).setView([35.6895, 139.6917], 12);
+          L.tileLayer(OSM_TILE_URL, { maxZoom: 19, attribution: OSM_ATTR }).addTo(modalMap);
+          modalMap.on("click", e => {
+            setTempPin(e.latlng.lat, e.latlng.lng, "지도에서 핀 위치가 선택되었어요 ✅");
+          });
+        }
+        modalMap.invalidateSize();
+      }, 150);
+    }
+
+    function closeAddModal() {
+      document.getElementById("add-modal").classList.add("hidden");
+      document.getElementById("place-suggestions").classList.add("hidden");
+    }
+
+    function previewPhoto(event) {
+      const file = event.target.files[0];
+      const box = document.getElementById("photo-preview-box");
+      if (!file) {
+        box.innerHTML = `<span class="text-2xl mb-1">📷</span><span class="text-xs font-medium">사진 추가하기 (선택)</span>`;
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = e => {
+        box.innerHTML = `<img src="${e.target.result}" class="w-full h-full object-cover" />`;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function setTempPin(lat, lng, msg) {
+      document.getElementById("rec-lat").value = lat.toFixed(6);
+      document.getElementById("rec-lng").value = lng.toFixed(6);
+      const status = document.getElementById("location-status");
+      status.innerText = msg;
+      status.className = "text-[11px] text-blue-600 font-semibold";
+      if (tempMarker) modalMap.removeLayer(tempMarker);
+      tempMarker = L.marker([lat, lng]).addTo(modalMap);
+      modalMap.setView([lat, lng], 15);
+    }
+
+    // 입력할 때마다 0.35초 뒤 자동으로 연관 장소 검색 (Debounce)
+    function handlePlaceInput(event) {
+      const q = event.target.value.trim();
+      clearTimeout(searchTimer);
+      const list = document.getElementById("place-suggestions");
+      if (q.length < 2) {
+        list.classList.add("hidden");
+        return;
+      }
+      searchTimer = setTimeout(() => fetchPlaceSuggestions(q), 350);
+    }
+
+    async function searchPlaceNow() {
+      const q = document.getElementById("rec-place").value.trim();
+      if (!q) return showToast("검색할 장소명을 입력해 주세요.");
+      await fetchPlaceSuggestions(q);
+    }
+
+    async function fetchPlaceSuggestions(q) {
+      const list = document.getElementById("place-suggestions");
+      const status = document.getElementById("location-status");
+      status.innerText = "연관 장소를 찾는 중...";
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&accept-language=ko&q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (!data.length) {
+          list.classList.add("hidden");
+          status.innerText = "결과가 없어요. 지도를 직접 눌러 핀을 꽂아주세요!";
+          status.className = "text-[11px] text-amber-600 font-medium";
+          return;
+        }
+        list.innerHTML = "";
+        data.forEach(item => {
+          const parts = item.display_name.split(",");
+          const shortTitle = parts[0].trim();
+          const subAddr = parts.slice(1, 3).join(",").trim();
+          const li = document.createElement("li");
+          li.className = "px-4 py-2.5 hover:bg-blue-50 cursor-pointer transition";
+          li.innerHTML = `
+            <p class="text-sm font-semibold text-slate-900 truncate">${shortTitle}</p>
+            <p class="text-[11px] text-slate-500 truncate">${subAddr || item.display_name}</p>
+          `;
+          li.onclick = () => {
+            document.getElementById("rec-place").value = shortTitle;
+            setTempPin(parseFloat(item.lat), parseFloat(item.lon), `${shortTitle} 위치가 지정되었어요 ✅`);
+            list.classList.add("hidden");
+          };
+          list.appendChild(li);
+        });
+        list.classList.remove("hidden");
+        status.innerText = "아래 목록에서 원하는 장소를 선택해 주세요.";
+        status.className = "text-[11px] text-slate-500";
+      } catch {
+        list.classList.add("hidden");
+        status.innerText = "검색 오류가 났어요. 지도를 직접 눌러주세요.";
+      }
+    }
+
+    function fillGPS() {
+      if (!navigator.geolocation) return showToast("위치 기능을 지원하지 않아요.");
+      navigator.geolocation.getCurrentPosition(
+        p => setTempPin(p.coords.latitude, p.coords.longitude, "현재 위치로 지정되었어요 ✅"),
+        () => showToast("위치 권한을 허용해 주세요.")
+      );
+    }
+
+    async function addRecord() {
+      const place = document.getElementById("rec-place").value.trim();
+      if (!place) return showToast("장소명을 입력해 주세요.");
+
+      const btn = document.getElementById("btn-save-record");
+      btn.disabled = true;
+      btn.innerText = "저장 중...";
+
+      const fd = new FormData();
+      fd.append("member_id", currentMember.id);
+      fd.append("place_name", place);
+      fd.append("amount", document.getElementById("rec-amount").value || 0);
+      fd.append("memo", document.getElementById("rec-memo").value);
+      const lat = document.getElementById("rec-lat").value;
+      const lng = document.getElementById("rec-lng").value;
+      if (lat) fd.append("lat", lat);
+      if (lng) fd.append("lng", lng);
+      const file = document.getElementById("rec-photo").files[0];
+      if (file) fd.append("photo", file);
+
+      const res = await fetch(`/api/records/${currentTrip.invite_code}`, { method: "POST", body: fd });
+      btn.disabled = false;
+      btn.innerText = "기록 저장하기";
+
+      if (!res.ok) return showToast("기록 저장에 실패했습니다.");
+
+      ["rec-place", "rec-amount", "rec-memo", "rec-lat", "rec-lng", "rec-photo"].forEach(id => document.getElementById(id).value = "");
+      document.getElementById("photo-preview-box").innerHTML = `<span class="text-2xl mb-1">📷</span><span class="text-xs font-medium">사진 추가하기 (선택)</span>`;
+      document.getElementById("location-status").innerText = "장소를 검색해 목록에서 고르거나 지도를 콕 눌러주세요.";
+      document.getElementById("location-status").className = "text-[11px] text-slate-500";
+      if (tempMarker) { modalMap.removeLayer(tempMarker); tempMarker = null; }
+
+      closeAddModal();
+      showToast("기록이 저장되었습니다!");
+      loadAllData();
+    }
+
+    async function loadAllData() {
+      const records = await (await fetch(`/api/records/${currentTrip.invite_code}`)).json();
+      mainMarkers.forEach(m => mainMap.removeLayer(m));
+      mainMarkers = [];
+      const bounds = [];
+
+      const listEl = document.getElementById("record-list");
+      listEl.innerHTML = records.length ? "" : `
+        <div class="liquid-glass rounded-3xl p-10 text-center">
+          <p class="text-3xl mb-2">🗺️</p>
+          <p class="text-sm font-bold text-slate-700">아직 기록이 없어요</p>
+          <p class="text-xs text-slate-500 mt-1">우측 하단 <b>+ 기록</b> 버튼으로 첫 핀을 남겨보세요.</p>
+        </div>`;
+
+      records.forEach(r => {
+        const payer = currentTrip.members.find(m => m.id === r.member_id)?.nickname || "멤버";
+        if (r.lat && r.lng) {
+          mainMarkers.push(
+            L.marker([r.lat, r.lng]).addTo(mainMap)
+              .bindPopup(`<div style="font-family:Pretendard,sans-serif"><b>${r.place_name}</b><br><span style="color:#2563eb;font-weight:700">${Number(r.amount).toLocaleString()} ${currentTrip.currency}</span></div>`)
+          );
+          bounds.push([r.lat, r.lng]);
+        }
+
+        const timeStr = new Date(r.visited_at).toLocaleDateString("ko-KR", { month: "short", day: "numeric" });
+        listEl.innerHTML += `
+          <article class="liquid-glass rounded-3xl overflow-hidden">
+            ${r.photo_url ? `<img src="${r.photo_url}" class="w-full h-52 object-cover" />` : ""}
+            <div class="p-4 flex justify-between items-start gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="bg-white/75 text-slate-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-white/80">${payer}</span>
+                  <span class="text-[11px] text-slate-500">${timeStr}</span>
+                </div>
+                <h4 class="font-bold text-base text-slate-900 mt-1.5 truncate">${r.place_name}</h4>
+                ${r.memo ? `<p class="text-xs text-slate-600 mt-1">${r.memo}</p>` : ""}
+              </div>
+              ${Number(r.amount) > 0
+                ? `<span class="shrink-0 font-extrabold text-sm text-blue-700 bg-blue-50/90 px-2.5 py-1 rounded-xl border border-blue-100">${Number(r.amount).toLocaleString()} ${currentTrip.currency}</span>`
+                : `<span class="shrink-0 text-[11px] text-slate-500 font-medium">기록</span>`}
+            </div>
+          </article>`;
+      });
+
+      if (bounds.length) mainMap.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+
+      const s = await (await fetch(`/api/settle/${currentTrip.invite_code}`)).json();
+      const totalStr = `${Number(s.total).toLocaleString()} ${s.currency}`;
+      const perStr = `${Number(s.per_person).toLocaleString()} ${s.currency}`;
+
+      document.getElementById("mini-total").innerText = totalStr;
+      document.getElementById("mini-per").innerText = perStr;
+      document.getElementById("settle-total").innerText = totalStr;
+      document.getElementById("settle-per").innerText = perStr;
+
+      const tEl = document.getElementById("settle-transfers");
+      tEl.innerHTML = s.transfers.length
+        ? s.transfers.map(t => `
+            <div class="flex justify-between items-center bg-white/70 border border-white/80 rounded-2xl px-4 py-3 text-sm">
+              <span><b>${t.from}</b> → <b>${t.to}</b></span>
+              <span class="font-extrabold text-blue-600">${Number(t.amount).toLocaleString()} ${t.currency}</span>
+            </div>`).join("")
+        : `<p class="text-xs text-slate-500 py-2">정산할 금액이 없습니다. 완벽해요! ✨</p>`;
+
+      const mEl = document.getElementById("settle-members");
+      mEl.innerHTML = (s.members || []).map(m => `
+        <div class="flex justify-between items-center py-2 border-b border-white/60 last:border-0 text-sm">
+          <span class="font-semibold text-slate-800">${m.nickname}</span>
+          <div class="text-right">
+            <span class="font-bold text-slate-900">${Number(m.paid).toLocaleString()} ${s.currency}</span>
+            <p class="text-[11px] ${m.diff >= 0 ? 'text-blue-600' : 'text-rose-500'}">
+              ${m.diff >= 0 ? `+${Number(m.diff).toLocaleString()} 받을 금액` : `${Number(m.diff).toLocaleString()} 보낼 금액`}
+            </p>
+          </div>
+        </div>`).join("");
+    }
+  </script>
+</body>
+</html>
