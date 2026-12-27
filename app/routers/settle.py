@@ -34,6 +34,11 @@ def get_settlement(invite_code: str, db: Session = Depends(get_db)):
     total = sum(paid_map.values())
     per_person = total / len(members)
 
+    # 엔·원은 정수, 달러는 센트 단위로 나누고 남는 몫은 앞사람부터 1씩 부담
+    unit = 100 if trip.currency == "USD" else 1
+    base, rest = divmod(round(total * unit), len(members))
+    shares = {m.id: (base + (1 if i < rest else 0)) / unit for i, m in enumerate(members)}
+
     # 차액 계산 (양수: 받아야 함, 음수: 보내야 함)
     creditors = []
     debtors = []
@@ -41,7 +46,7 @@ def get_settlement(invite_code: str, db: Session = Depends(get_db)):
 
     for m in members:
         paid = round(paid_map[m.id], 2)
-        diff = round(paid - per_person, 2)
+        diff = round(paid - shares[m.id], 2)
         member_summary.append({
             "member_id": m.id,
             "nickname": m.nickname,
@@ -79,7 +84,7 @@ def get_settlement(invite_code: str, db: Session = Depends(get_db)):
     return {
         "currency": trip.currency,
         "total": round(total, 2),
-        "per_person": round(per_person, 2),
+        "per_person": round(per_person, 2 if unit == 100 else 0),
         "members": member_summary,
         "transfers": transfers,
     }

@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 
 # --- Member ---
 class MemberResponse(BaseModel):
@@ -44,7 +44,13 @@ class RecordResponse(BaseModel):
     photo_url: Optional[str] = None
     memo: Optional[str] = None
     amount: float
+    category: str = "기타"
     visited_at: datetime
+
+    @field_serializer("visited_at")
+    def as_utc(self, v: datetime):
+        # DB에는 UTC가 시간대 없이 저장되어 있음
+        return v.replace(tzinfo=timezone.utc).isoformat()
 
     class Config:
         from_attributes = True

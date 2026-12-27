@@ -3,8 +3,9 @@ import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 from ..database import get_db
 from .. import models, schemas
 
@@ -22,8 +23,11 @@ def save_and_resize_image(upload_file: UploadFile) -> str:
     filename = f"{uuid.uuid4().hex}.{ext}"
     filepath = os.path.join(UPLOAD_DIR, filename)
 
-    image = Image.open(upload_file.file)
-    image = image.convert("RGB")
+    try:
+        image = Image.open(upload_file.file)
+        image = ImageOps.exif_transpose(image).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        raise HTTPException(status_code=400, detail="이미지 파일만 올릴 수 있습니다.")
     image.thumbnail((1200, 1200))
     image.save(filepath, "JPEG", quality=80, optimize=True)
     return f"/static/uploads/{filename}"
@@ -34,7 +38,7 @@ def create_record(
     invite_code: str,
     member_id: int = Form(...),
     place_name: str = Form(...),
-    amount: float = Form(0.0),
+    amount: float = Form(0.0, ge=0, allow_inf_nan=False),
     memo: Optional[str] = Form(None),
     category: str = Form("기타"),
     lat: Optional[float] = Form(None),
@@ -59,7 +63,12 @@ def create_record(
     if photo and photo.filename:
         photo_url = save_and_resize_image(photo)
 
+    last_order = db.query(func.max(models.Record.sort_order)).filter(
+        models.Record.trip_id == trip.id
+    ).scalar()
+
     record = models.Record(
+        sort_order=0 if last_order is None else last_order + 1,
         trip_id=trip.id,
         member_id=member.id,
         place_name=place_name,
@@ -116,7 +125,7 @@ def update_record(
     invite_code: str,
     record_id: int,
     place_name: str = Form(...),
-    amount: float = Form(0.0),
+    amount: float = Form(0.0, ge=0, allow_inf_nan=False),
     memo: Optional[str] = Form(""),
     category: str = Form("기타"),
     lat: Optional[float] = Form(None),
