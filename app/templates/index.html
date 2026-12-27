@@ -39,7 +39,7 @@
     #modal-map { height: 150px; border-radius: 1rem; z-index: 1; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-    .sortable-ghost { opacity: 0.4; }
+    .sortable-ghost { opacity: 0.15; }
 
     /* ---- 쫀득 모션 ---- */
     :root {
@@ -47,12 +47,18 @@
       --out: cubic-bezier(0.16, 1, 0.3, 1);
     }
     /* 누르면 말랑하게 눌리고, 떼면 튕겨 돌아옴 (scale 속성이라 Tailwind transform과 안 겹침) */
-    button, label, article, .pressable {
+    button, label, .pressable {
       transition: scale 0.45s var(--spring), background-color 0.2s, color 0.2s, box-shadow 0.2s !important;
     }
     button:active, label:active, .pressable:active { scale: 0.9; transition-duration: 0.08s !important; }
-    article:active { scale: 0.96; transition-duration: 0.1s !important; }
-    .edit-mode article:active { scale: 1; }
+    article { transition: scale 0.45s var(--spring); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    article img { pointer-events: none; }
+    article:active { scale: 0.97; }
+    article.lifted { scale: 1.04; }
+    .sortable-fallback { opacity: 0.96 !important; scale: 1.05; rotate: 1deg; animation: none !important; transition: none !important; box-shadow: 0 24px 48px rgba(15,23,42,0.28) !important; z-index: 100 !important; }
+    .dragging article:not(.sortable-ghost) { animation: jiggle 0.32s ease-in-out infinite alternate; }
+    .dragging article:nth-child(even) { animation-delay: -0.16s !important; }
+    @keyframes jiggle { from { rotate: -0.5deg; } to { rotate: 0.5deg; } }
 
     .sheet-enter { animation: sheetUp 0.5s cubic-bezier(0.3, 1.25, 0.5, 1); }
     /* 튕길 때 시트 아래가 비지 않도록 채움 */
@@ -154,7 +160,6 @@
         </div>
       </div>
       <div class="flex items-center gap-1.5">
-        <button id="btn-edit-mode" onclick="toggleEditMode()" class="text-xs font-bold text-blue-600 px-3 py-1.5 rounded-xl bg-blue-50/80 border border-blue-200/80 transition">편집</button>
         <button onclick="leaveTrip()" class="text-xs font-semibold text-slate-600 px-2.5 py-1.5 rounded-xl bg-white/60 border border-white/80 transition">나가기</button>
       </div>
     </header>
@@ -171,10 +176,6 @@
           <p class="text-[11px] text-slate-300 mt-1.5">정산 자세히 보기 →</p>
         </div>
       </div>
-
-      <p id="edit-hint" class="hidden text-center text-xs font-semibold text-blue-700 bg-blue-50/90 border border-blue-200/70 py-2 rounded-2xl">
-        ☰ 핸들을 위아래로 끌어 순서를 바꾼 뒤 [완료]를 누르세요.
-      </p>
 
       <div id="record-list" class="space-y-3"></div>
     </main>
@@ -307,7 +308,6 @@
     let recordsCache = [];
     let editingRecordId = null;
     let selectedCategory = "식비";
-    let isEditMode = false;
     let sortableInstance = null;
 
     let mainMap = null;
@@ -343,6 +343,7 @@
 
     window.addEventListener("DOMContentLoaded", () => {
       renderCategoryChips();
+      initSortable();
       const code = localStorage.getItem("triplog_code");
       const nick = localStorage.getItem("triplog_nick");
       if (code && nick) enterTrip(code, nick);
@@ -407,7 +408,6 @@
     }
 
     function switchTab(tab) {
-      if (isEditMode && tab !== "timeline") toggleEditMode();
       ["timeline", "map", "settle"].forEach(t => {
         document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
         document.getElementById(`nav-${t}`).className = t === tab
@@ -483,29 +483,32 @@
       showToast(`초대 코드 ${currentTrip.invite_code} 복사 완료!`);
     }
 
-    /* ---- 편집 모드 (드래그 정렬) ---- */
-    async function toggleEditMode() {
-      isEditMode = !isEditMode;
-      const btn = document.getElementById("btn-edit-mode");
-      const hint = document.getElementById("edit-hint");
-      btn.innerText = isEditMode ? "완료" : "편집";
-      btn.className = isEditMode
-        ? "text-xs font-bold text-white px-3 py-1.5 rounded-xl bg-blue-600 shadow-sm transition"
-        : "text-xs font-bold text-blue-600 px-3 py-1.5 rounded-xl bg-blue-50/80 border border-blue-200/80 transition";
-      hint.classList.toggle("hidden", !isEditMode);
+    /* ---- 꾹 눌러 순서 바꾸기 ---- */
+    let justDragged = false;
 
-      if (!isEditMode && sortableInstance) {
-        const ids = Array.from(document.querySelectorAll("#record-list article")).map(el => Number(el.dataset.id));
-        if (ids.length) {
-          await fetch(`/api/records/${currentTrip.invite_code}/reorder`, {
+    function initSortable() {
+      const listEl = document.getElementById("record-list");
+      sortableInstance = Sortable.create(listEl, {
+        draggable: "article",
+        delay: 280, delayOnTouchOnly: true, touchStartThreshold: 6,
+        animation: 320, easing: "cubic-bezier(0.25, 1.25, 0.5, 1)",
+        forceFallback: true, fallbackOnBody: true, fallbackTolerance: 4,
+        ghostClass: "sortable-ghost", chosenClass: "lifted",
+        onStart: () => { justDragged = true; listEl.querySelectorAll(".pop-in").forEach(el => el.classList.remove("pop-in")); listEl.classList.add("dragging"); navigator.vibrate?.(12); },
+        onEnd: async (e) => {
+          listEl.classList.remove("dragging");
+          setTimeout(() => justDragged = false, 100);
+          if (e.oldIndex === e.newIndex) return;
+          const ids = [...listEl.querySelectorAll("article")].map(el => Number(el.dataset.id));
+          recordsCache.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+          const res = await fetch(`/api/records/${currentTrip.invite_code}/reorder`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ record_ids: ids }),
-          });
-          showToast("순서가 저장되었습니다!");
-        }
-      }
-      renderRecordList();
+          }).catch(() => null);
+          if (!res?.ok) { showToast("순서 저장에 실패했어요."); loadAllData(); }
+        },
+      });
     }
 
     /* ---- 바텀 시트 열기 (추가 / 수정 공용) ---- */
@@ -531,7 +534,7 @@
     }
 
     function openEditModal(recordId) {
-      if (isEditMode) return;
+      if (justDragged) return;
       const r = recordsCache.find(item => item.id === recordId);
       if (!r) return;
       resetModalFields();
@@ -710,16 +713,14 @@
         return;
       }
 
-      listEl.classList.toggle("edit-mode", isEditMode);
       listEl.innerHTML = recordsCache.map((r, i) => {
         const payer = currentTrip.members.find(m => m.id === r.member_id)?.nickname || "멤버";
         const catIcon = CATEGORIES.find(c => c.id === r.category)?.icon || "✨";
         const timeStr = new Date(r.visited_at).toLocaleDateString("ko-KR", { month: "short", day: "numeric" });
         return `
-          <article data-id="${r.id}" onclick="openEditModal(${r.id})" style="animation-delay:${Math.min(i, 6) * 55}ms" class="${animate ? "pop-in" : ""} liquid-glass rounded-3xl overflow-hidden flex items-center ${isEditMode ? 'pr-3 cursor-grab' : 'cursor-pointer'}">
-            ${isEditMode ? `<div class="drag-handle px-4 py-6 text-slate-400 text-xl select-none">☰</div>` : ""}
-            <div class="flex-1 min-w-0">
-              ${!isEditMode && r.photo_url ? `<img src="${esc(r.photo_url)}" class="w-full h-48 object-cover" />` : ""}
+          <article data-id="${r.id}" onclick="openEditModal(${r.id})" style="animation-delay:${Math.min(i, 6) * 55}ms" class="${animate ? "pop-in" : ""} liquid-glass rounded-3xl overflow-hidden cursor-pointer">
+            <div class="min-w-0">
+              ${r.photo_url ? `<img draggable="false" src="${esc(r.photo_url)}" class="w-full h-48 object-cover" />` : ""}
               <div class="p-4 flex justify-between items-start gap-3">
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5">
@@ -735,17 +736,7 @@
               </div>
             </div>
           </article>`;
-      }).join("");
-
-      if (sortableInstance) { sortableInstance.destroy(); sortableInstance = null; }
-      if (isEditMode) {
-        sortableInstance = Sortable.create(listEl, {
-          handle: ".drag-handle",
-          animation: 180,
-          ghostClass: "sortable-ghost",
-        });
-      }
-    }
+      }).join("");    }
 
     async function loadAllData() {
       recordsCache = await (await fetch(`/api/records/${currentTrip.invite_code}`)).json();
